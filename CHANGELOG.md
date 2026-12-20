@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 This project *tries* to adhere to [Semantic Versioning](http://semver.org/), even before v1.0.
 
+## [2.0.5] - 2026-12-20
+- Fix inserts when a DynamoDB partition or sort key uses a reserved word such
+  as `timestamp`. Duplicate inserts still raise `Dynomite::Error::RecordNotUnique`.
+
 ## [2.0.4] - 2026-12-20
 - Use `Jets.stack` on Jets 7 without triggering a deprecation warning.
 - Keep the existing DynamoDB namespace on Jets 5.

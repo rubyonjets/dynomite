@@ -1,110 +1,28 @@
 class CallbacksTester < Dynomite::Item
   field :title
+  attr_reader :events
 
-  before_initialize :initialize_hook
-  before_create :create_hook
-  before_save :save_hook
-  before_update :update_hook
-  before_destroy :destroy_hook
-
-  def initialize_hook
-    @initialize_hook = true
-  end
-
-  def create_hook
-    @create_hook = true
-  end
-
-  def save_hook
-    @save_hook = true
-  end
-
-  def update_hook
-    @update_hook = true
-  end
-
-  def destroy_hook
-    @destroy_hook = true
-  end
+  after_initialize { @events = [:initialize] }
+  before_create { events << :create }
+  before_save { events << :save }
+  before_update { events << :update }
+  before_destroy { events << :destroy }
 end
 
-describe Dynomite::Item do
-  before(:each) do
-    allow(CallbacksTester).to receive(:partition_key).and_return(:id)
-    allow(CallbacksTester).to receive(:sort_key).and_return(nil)
-    allow(CallbacksTester).to receive(:attribute_definitions).and_return([]) # avoid typcast
-  end
+describe CallbacksTester, tables: {callbacks_testers: ->(t) { t.partition_key :id }} do
+  it "runs the callbacks for each stage of the same record" do
+    model = described_class.new
+    expect(model.events).to eq([:initialize])
 
-  let(:model_klass) do
-    klass = CallbacksTester
-    allow(klass.client).to receive(:put_item).and_return(null)
-    klass
-  end
-  let(:null) { double(:null).as_null_object }
+    model.save!
+    expect(model.events).to eq([:initialize, :save, :create])
 
-  it "initialize" do
-    model = model_klass.new
+    model.events.clear
+    model.update!(title: "updated")
+    expect(model.events).to eq([:save, :update])
 
-    expect(model.instance_variable_get(:@initialize_hook)).to be true
-    expect(model.instance_variable_get(:@create_hook)).to be nil
-    expect(model.instance_variable_get(:@save_hook)).to be nil
-    expect(model.instance_variable_get(:@update_hook)).to be nil
-    expect(model.instance_variable_get(:@destroy_hook)).to be nil
-  end
-
-  it "create class method" do
-    model = model_klass.create
-
-    expect(model.instance_variable_get(:@initialize_hook)).to be true
-    expect(model.instance_variable_get(:@create_hook)).to be true
-    expect(model.instance_variable_get(:@save_hook)).to be true
-    expect(model.instance_variable_get(:@update_hook)).to be nil
-    expect(model.instance_variable_get(:@destroy_hook)).to be nil
-  end
-
-  it "save" do
-    model = model_klass.new
-
-    expect(model.instance_variable_get(:@save_hook)).to be nil
-    expect(model.instance_variable_get(:@create_hook)).to be nil
-
-    model.save
-
-    expect(model.instance_variable_get(:@initialize_hook)).to be true
-    expect(model.instance_variable_get(:@create_hook)).to be true
-    expect(model.instance_variable_get(:@save_hook)).to be true
-    expect(model.instance_variable_get(:@update_hook)).to be nil
-    expect(model.instance_variable_get(:@destroy_hook)).to be nil
-  end
-
-  it "update" do
-    model = model_klass.new
-
-    expect(model.instance_variable_get(:@save_hook)).to be nil
-    expect(model.instance_variable_get(:@create_hook)).to be nil
-    expect(model.instance_variable_get(:@update_hook)).to be nil
-
-    model.update(title: "test")
-
-    expect(model.instance_variable_get(:@initialize_hook)).to be true
-    expect(model.instance_variable_get(:@create_hook)).to be nil
-    expect(model.instance_variable_get(:@save_hook)).to be true
-    expect(model.instance_variable_get(:@update_hook)).to be true
-    expect(model.instance_variable_get(:@destroy_hook)).to be nil
-  end
-
-  it "destroy" do
-    model = model_klass.new
-    expect(model_klass.client).to receive(:delete_item)
-
-    expect(model.instance_variable_get(:@destroy_hook)).to be nil
-
+    model.events.clear
     model.destroy
-
-    expect(model.instance_variable_get(:@initialize_hook)).to be true
-    expect(model.instance_variable_get(:@create_hook)).to be nil
-    expect(model.instance_variable_get(:@save_hook)).to be nil
-    expect(model.instance_variable_get(:@update_hook)).to be nil
-    expect(model.instance_variable_get(:@destroy_hook)).to be true
+    expect(model.events).to eq([:destroy])
   end
 end

@@ -1,28 +1,20 @@
 class QueryRelationTester < Dynomite::Item
+  fields :category, :price
 end
 
-class QueryRelationWithSortKeyTester < Dynomite::Item
-  # partition_key :foo
-  # sort_key :bar
-end
-
-describe Dynomite::Item::Query::Relation do
-  before(:each) do
-    allow(QueryRelationTester).to receive(:partition_key).and_return(:id)
-    allow(QueryRelationTester).to receive(:sort_key).and_return(nil)
-    allow(QueryRelationWithSortKeyTester).to receive(:partition_key).and_return(:foo)
-    allow(QueryRelationWithSortKeyTester).to receive(:partition_key).and_return(:bar)
+describe Dynomite::Item::Query::Relation, tables: {
+  query_relation_testers: lambda do |t|
+    t.partition_key :id
+    t.add_gsi :category
   end
+} do
+  it "applies a filter after querying a secondary index" do
+    QueryRelationTester.new(category: "books", price: 10).save!
+    QueryRelationTester.new(category: "books", price: 30).save!
+    QueryRelationTester.new(category: "games", price: 40).save!
 
-  let(:tester) { QueryRelationTester }
-  let(:relation) do
-    relation = Dynomite::Item::Query::Relation.new(tester)
-    allow(relation).to receive(:index_finder).and_return(index_finder)
-    relation
-  end
-  let(:index_finder) do
-    finder = double(:null).as_null_object
-    allow(finder).to receive(:find).and_return index
-    finder
+    results = QueryRelationTester.where(category: "books").where("price.gt" => 20)
+    expect(results.to_params[:index_name]).to eq("category-index")
+    expect(results.map(&:price)).to eq([30])
   end
 end

@@ -1,3 +1,4 @@
+require "securerandom"
 ENV["DYNOMITE_TEST"] = '1'
 ENV['DYNOMITE_ROOT'] = 'spec/fixtures/app_root'
 ENV['DYNOMITE_ENV'] = 'test'
@@ -16,6 +17,7 @@ ENV['AWS_SECRET_ACCESS_KEY'] = 'local'
 ENV['AWS_ACCESS_KEY_ID'] = 'local'
 Dynomite.configure do |config|
   config.endpoint = "http://localhost:8000"
+  config.warn_on_scan = false
 end
 
 module Helper
@@ -35,4 +37,26 @@ end
 
 RSpec.configure do |c|
   c.include Helper
+end
+
+# Keep parallel runs isolated, even on a shared DynamoDB Local instance.
+ENV["DYNOMITE_NAMESPACE"] = "spec_#{SecureRandom.hex(6)}"
+
+RSpec.shared_context "local tables" do
+  before(:context) do
+    @created_tables = []
+    self.class.metadata.fetch(:tables).each do |name, definition|
+      params = Dynomite::Migration::Dsl.new(:create_table, name, &definition).params
+      Dynomite::Item.client.create_table(params)
+      @created_tables << params.fetch(:table_name)
+    end
+  end
+
+  after(:context) do
+    @created_tables.each { |name| Dynomite::Item.client.delete_table(table_name: name) }
+  end
+end
+
+RSpec.configure do |config|
+  config.include_context "local tables", :tables
 end

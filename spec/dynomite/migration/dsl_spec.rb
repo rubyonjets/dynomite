@@ -42,30 +42,18 @@ describe Dynomite::Migration::Dsl do
 
     it "builds up the gsi index params" do
       dsl.provisioned_throughput(18)
-      allow(dsl).to receive(:gsi_attribute_definitions).and_return([])
-
-      dsl.gsi(:create) do |i|
-        i.partition_key "post_id:string"
-        i.sort_key "updated_at:string" # optional
-      end
-      dsl.gsi(:update, "another-index") do |i|
-        i.provisioned_throughput(8)
-      end
-      dsl.gsi(:delete, "old-index")
+      allow(dsl).to receive(:desc_table).and_return(double(attribute_definitions: []))
+      dsl.add_gsi(partition_key: :post_id, sort_key: :updated_at)
+      dsl.update_gsi(index_name: "another-index", provisioned_throughput: 8)
+      dsl.remove_gsi(index_name: "old-index")
 
       params = dsl.params
-      expect(params.key?(:attribute_definitions)).to be true
-      expect(params.key?(:global_secondary_index_updates)).to be true
-      global_secondary_index_updates = params[:global_secondary_index_updates]
-      index_actions = global_secondary_index_updates.map {|hash| hash.keys.first }
-      expect(index_actions.sort).to eq([:create, :update, :delete].sort)
+      expect(params[:attribute_definitions].map { |a| a[:attribute_name] }).to eq(%w[post_id updated_at])
+      expect(params[:global_secondary_index_updates]).to match([
+        {create: include(index_name: "post_id-updated_at-index")},
+        {update: {index_name: "another-index", provisioned_throughput: {read_capacity_units: 8, write_capacity_units: 8}}},
+        {delete: {index_name: "old-index"}}
+      ])
     end
   end
-
-  # it "execute uses what the dsl methods built up in memory and translates it dynmaodb params that then get used to execute and run the command" do
-  #   dsl.partition_key "id:string" # required
-  #   dsl.sort_key  "created_at:string" # optional
-  #   dsl.provisioned_throughput(25)
-  #   # dsl.execute # TODO: dsl.execute in here
-  # end
 end

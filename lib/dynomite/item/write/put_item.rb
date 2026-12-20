@@ -49,7 +49,7 @@ module Dynomite::Item::Write
     end
 
     def handle_conditional_check_failed_exception(exception)
-      if @params[:condition_expression] == check_unique_condition
+      if check_unique?
         raise Dynomite::Error::RecordNotUnique.new(not_unique_message)
       else # currently only other case is locking
         raise Dynomite::Error::StaleObject.new(exception.message)
@@ -62,22 +62,20 @@ module Dynomite::Item::Write
       "A #{@model.class.name} with the primary key #{primary_key_attrs} already exists"
     end
 
-    def check_unique_params
-      if @model.new_record? && !@options[:put]
-        @params.merge!(condition_expression: check_unique_condition)
-      else
-        {}
-      end
+    def check_unique?
+      @model.new_record? && !@options[:put]
     end
 
-    # https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ConditionExpressions.html#Expressions.ConditionExpressions.PreventingOverwrites
-    # Examples:
-    #   attribute_not_exists(id)
-    #   attribute_not_exists(category) AND attribute_not_exists(sku)
-    def check_unique_condition
-      condition_expression = @model.primary_key_fields.map do |field|
-        "attribute_not_exists(#{field})"
-      end.join(" AND ")
+    def check_unique_params
+      return {} unless check_unique?
+
+      # Key names can be reserved words such as "timestamp".
+      names = {}
+      @model.primary_key_fields.each_with_index { |field, i| names["#key#{i}"] = field }
+      {
+        expression_attribute_names: names,
+        condition_expression: names.keys.map { |key| "attribute_not_exists(#{key})" }.join(" AND ")
+      }
     end
 
     def locking_params

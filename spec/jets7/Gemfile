@@ -1,0 +1,8 @@
+source "https://rubygems.org"
+
+gem "dynomite", path: "../.."
+if ENV["JETS_PATH"]
+  gem "jets", path: ENV.fetch("JETS_PATH")
+else
+  gem "jets", ENV.fetch("JETS_VERSION")
+end

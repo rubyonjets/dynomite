@@ -1,0 +1,62 @@
+name: Dynomite
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 9 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: DynamoDB Local and Jets 7 API contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:latest
+        ports:
+          - 8000:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Wait for DynamoDB Local
+        run: curl --retry 15 --retry-connrefused --retry-delay 1 -sS -o /dev/null http://localhost:8000
+      - run: bundle exec rspec --order random
+      - run: gem build dynomite.gemspec
+
+  jets:
+    name: Jets 7 availability
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - name: Find the newest Jets 7 release or prerelease
+        id: release
+        run: |
+          curl -fsS --retry 3 https://rubygems.org/api/v1/versions/jets.json |
+            ruby -rjson -e '
+              versions = JSON.parse(STDIN.read).map { |v| Gem::Version.new(v.fetch("number")) }
+              version = versions.select { |v| v.segments.first == 7 }.max
+              puts "version=#{version}"
+            ' >> "$GITHUB_OUTPUT"
+        shell: bash
+      - name: Report unpublished framework
+        if: steps.release.outputs.version == ''
+        run: echo "Jets 7 is unpublished. The API contract runs in RSpec. Framework boot was skipped." >> "$GITHUB_STEP_SUMMARY"
+      - name: Boot the app with Jets 7
+        if: steps.release.outputs.version != ''
+        working-directory: spec/jets7
+        env:
+          JETS_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          bundle install
+          bundle exec ruby boot.rb

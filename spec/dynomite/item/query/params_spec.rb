@@ -1,192 +1,59 @@
 class QueryParamsTester < Dynomite::Item
+  fields :name, :email, :active, :age
 end
 
-class QueryParamsWithSortKeyTester < Dynomite::Item
-  # def partition_key; :foo; end
-  # def sort_key; :bar; end
-end
+describe Dynomite::Item::Query::Params, tables: {
+  query_params_testers: lambda do |t|
+    t.partition_key :id
+    t.add_gsi :email
+    t.add_gsi :name
+  end
+} do
+  let(:model) { QueryParamsTester }
 
-describe Dynomite::Item::Query::Params do
-  before(:each) do
-    allow(QueryParamsTester).to receive(:partition_key).and_return(:id)
-    allow(QueryParamsTester).to receive(:sort_key).and_return(nil)
-    allow(QueryParamsWithSortKeyTester).to receive(:partition_key).and_return(:foo)
-    allow(QueryParamsWithSortKeyTester).to receive(:partition_key).and_return(:bar)
+  it "combines chained filters without an index" do
+    params = model.where(active: true).where(age: 30).to_params
+    expect(params).to eq(
+      table_name: model.table_name,
+      expression_attribute_names: {"#active_0" => "active", "#age_1" => "age"},
+      expression_attribute_values: {":active_0" => true, ":age_1" => 30},
+      filter_expression: "#active_0 = :active_0 AND #age_1 = :age_1"
+    )
   end
 
-  let(:tester) { QueryParamsTester }
-  let(:params) do
-    params = Dynomite::Item::Query::Params.new(source, query)
-    allow(params).to receive(:index_finder).and_return(index_finder)
-    params
+  it "separates indexed conditions from filters" do
+    params = model.where(email: "test@example.com", active: true).to_params
+    expect(params).to include(
+      index_name: "email-index",
+      key_condition_expression: "#email_0 = :email_0",
+      filter_expression: "#active_1 = :active_1"
+    )
   end
-  let(:index_finder) do
-    finder = double(:null).as_null_object
-    allow(finder).to receive(:find).and_return index
-    finder
+
+  it "prefers the primary key to a secondary index" do
+    params = model.where(id: "abc", name: "Tung").to_params
+    expect(params).to include(key_condition_expression: "#id_0 = :id_0", filter_expression: "#name_1 = :name_1")
+    expect(params).not_to have_key(:index_name)
   end
-  let(:source) { tester }
 
-  context "no indexes" do
-    let(:index) { nil }
-    context "hash with multiple keys chained" do
-      let(:query) { {where: [{name: "Tung", active: true},{email: "tung@boltops.com"}]} }
-      it "builds params" do
-        expect(params.to_h).to eq(
-          {:expression_attribute_names=>
-            {"#name"=>"name", "#active"=>"active", "#email"=>"email"},
-          :expression_attribute_values=>
-            {":name"=>"Tung", ":active"=>true, ":email"=>"tung@boltops.com"},
-          :filter_expression=>"#name = :name AND #active = :active AND #email = :email",
-          :table_name => "dynomite_query_params_testers"}
-        )
-      end
+  [true, false].each do |direction|
+    it "preserves scan_index_forward=#{direction}" do
+      params = model.where(name: "Tung").scan_index_forward(direction).to_params
+      expect(params).to include(index_name: "name-index", scan_index_forward: direction)
     end
+  end
 
-    context "hash with single key chained" do
-      let(:query) { {where: [{name: "Tung", active: true},{email: "tung@boltops.com"}]} }
-      it "builds params" do
-        expect(params.to_h).to eq(
-          {:expression_attribute_names=>
-            {"#name"=>"name", "#active"=>"active", "#email"=>"email"},
-          :expression_attribute_values=>
-            {":name"=>"Tung", ":active"=>true, ":email"=>"tung@boltops.com"},
-          :filter_expression=>"#name = :name AND #active = :active AND #email = :email",
-          :table_name=>"dynomite_query_params_testers"}
-        )
-      end
+  {"gt" => [30, "#age_0 > :age_0"], "in" => [[30, 35], "#age_0 in (:age_0_0, :age_0_1)"],
+   "between" => [[30, 35], "#age_0 between :age_0_0 AND :age_0_1"]}.each do |operator, (value, expression)|
+    it "builds the #{operator} filter" do
+      params = model.where("age.#{operator}" => value).to_params
+      expect(params[:filter_expression]).to eq(expression)
+      expect(params[:expression_attribute_values].values).to eq(Array(value))
     end
+  end
 
-    context "indexes" do
-      let(:index) do
-        index = Dynomite::Item::Indexes::Index.new({})
-        allow(index).to receive(:index_name).and_return("email-index")
-        allow(index).to receive(:fields).and_return(["email"])
-        index
-      end
-
-      context "hash with single key chained" do
-        let(:query) { {where: [{name: "Tung", active: true},{email: "tung@boltops.com"}]} }
-        it "builds params" do
-          expect(params.to_h).to eq(
-            {:expression_attribute_names=>
-              {"#name"=>"name", "#active"=>"active", "#email"=>"email"},
-            :expression_attribute_values=>
-              {":name"=>"Tung", ":active"=>true, ":email"=>"tung@boltops.com"},
-            :filter_expression=>"#name = :name AND #active = :active",
-            :key_condition_expression=>"#email = :email",
-            :table_name=>"dynomite_query_params_testers",
-            :index_name=>"email-index"}
-          )
-        end
-      end
-
-      context "query by partition key" do
-        let(:tester) { QueryParamsWithSortKeyTester }
-        let(:index) do
-          Dynomite::Item::Indexes::PrimaryIndex.new(['foo'])
-        end
-
-        context "uses key_condition_expression for the partition key field" do
-          let(:query) { {where: [{foo: 'abcdef'}]} }
-          it "builds params" do
-            allow(params).to receive(:sort_key).and_return(:bar)
-            expect(params.to_h).to eq(
-              expression_attribute_names: { '#foo' => 'foo' },
-              expression_attribute_values: { ':foo' => 'abcdef' },
-              key_condition_expression: "#foo = :foo",
-              table_name: 'dynomite_query_params_with_sort_key_testers'
-            )
-          end
-        end
-      end
-
-      context "scan_index_forward" do
-        let(:index) do
-          index = Dynomite::Item::Indexes::Index.new({})
-          allow(index).to receive(:index_name).and_return("name-index")
-          allow(index).to receive(:fields).and_return(["name"])
-          index
-        end
-
-        context "true" do
-          let(:query) { {where: [{name: "Tung"}], scan_index_forward: true} }
-          it "builds params" do
-            expect(params.to_h).to eq({
-              :expression_attribute_names=>{"#name"=>"name"},
-              :expression_attribute_values=>{":name"=>"Tung"},
-              :key_condition_expression=>"#name = :name",
-              :index_name => "name-index",
-              :table_name=>"dynomite_query_params_testers",
-              :scan_index_forward => true,
-            })
-          end
-        end
-
-        context "false" do
-          let(:query) { {where: [{name: "Tung"}], scan_index_forward: false} }
-          it "builds params" do
-            expect(params.to_h).to eq({
-              :expression_attribute_names=>{"#name"=>"name"},
-              :expression_attribute_values=>{":name"=>"Tung"},
-              :key_condition_expression=>"#name = :name",
-              :index_name => "name-index",
-              :table_name=>"dynomite_query_params_testers",
-              :scan_index_forward => false,
-            })
-          end
-        end
-      end
-    end
-
-    context "comparision in" do
-      context "gt" do
-        let(:query) { {where: [{name: "Tung", "age.gt": 30}]} }
-        it "single value" do
-          expect(params.to_h).to eq(
-            {:expression_attribute_names=>{"#name"=>"name", "#age"=>"age"},
-            :expression_attribute_values=>{":name"=>"Tung", ":age"=>30},
-            :filter_expression=>"#name = :name AND #age > :age",
-            :table_name=>"dynomite_query_params_testers"}
-          )
-        end
-      end
-
-      context "in" do
-        let(:query) { {where: [{name: "Tung", "age.in": [30,35]}]} }
-        it "single value" do
-          expect(params.to_h).to eq(
-            {:expression_attribute_names=>{"#name"=>"name", "#age"=>"age"},
-            :expression_attribute_values=>{":name"=>"Tung", ":age0"=>30, ":age1"=>35},
-            :filter_expression=>"#name = :name AND #age IN (:age0, :age1)",
-            :table_name=>"dynomite_query_params_testers"}
-          )
-        end
-      end
-
-      context "between" do
-        let(:query) { {where: [{name: "Tung", "age.between": [30,35]}]} }
-        it "single value" do
-          expect(params.to_h).to eq(
-            {:expression_attribute_names=>{"#name"=>"name", "#age"=>"age"},
-            :expression_attribute_values=>{":name"=>"Tung", ":age0"=>30, ":age1"=>35},
-            :filter_expression=>"#name = :name AND #age BETWEEN :age0 AND :age1",
-            :table_name=>"dynomite_query_params_testers"}
-          )
-        end
-      end
-
-      context "begins_with" do
-        let(:query) { {where: [{name: "Tung", "age.begins_with": 30}]} }
-        it "single value" do
-          expect(params.to_h).to eq(
-            {:expression_attribute_names=>{"#name"=>"name", "#age"=>"age"},
-            :expression_attribute_values=>{":name"=>"Tung", ":age"=>30},
-            :filter_expression=>"#name = :name AND BEGINS_WITH(#age, :age)",
-            :table_name=>"dynomite_query_params_testers"}
-          )
-        end
-      end
-    end
+  it "builds a prefix filter" do
+    params = model.all.begins_with("name", "Tu").to_params
+    expect(params[:filter_expression]).to eq("begins_with(#name, :Tu)")
   end
 end

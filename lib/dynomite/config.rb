@@ -28,7 +28,7 @@ module Dynomite
     # config/initializers/dynomite.rb
     #
     #     Dynomite.configure do |config|
-    #       config.namespace = Jets.project_namespace # IE: demo-dev
+    #       config.namespace = Jets.stack # IE: demo-dev
     #     end
     #
     attr_writer :namespace

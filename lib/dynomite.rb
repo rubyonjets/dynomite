@@ -16,4 +16,4 @@ module Dynomite
   extend Core
 end
 
-require "dynomite/engine" if defined?(Jets)
+require "dynomite/engine" if defined?(Jets::Engine)
